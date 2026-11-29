@@ -87,6 +87,16 @@ export class TdmpConfig {
   }
 
   /**
+   * Whether "Sign in with TDMP" also asks for our own 2FA code. Default off:
+   * TDMP already authenticated the person, so a TDMP sign-in goes straight
+   * in. `true` = privileged roles (or anyone with 2FA on) enter our code
+   * after TDMP, like a password sign-in. Password / Google keep 2FA anyway.
+   */
+  get requireSecondFactor(): boolean {
+    return this.str('TDMP_SECOND_FACTOR').toLowerCase() === 'true';
+  }
+
+  /**
    * Workaround (empty = off): tdmptest's /oauth/authorize sends the browser to
    * the PRODUCTION sign-in page (tdmp.rtb.gov.rw/signin?flow=…). When set
    * (e.g. https://tdmptest.rtb.gov.rw), our start route asks /oauth/authorize

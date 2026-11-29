@@ -294,10 +294,12 @@ export class AuthService {
   }
 
   /**
-   * TDMP does not tell us whether it used a second factor (no `amr` claim),
-   * so privileged roles still use ours, like any other sign-in.
+   * TDMP sign-in trusts TDMP's own authentication by default, so no code is
+   * asked here. With TDMP_SECOND_FACTOR=true, privileged roles (and anyone
+   * with 2FA on) also use ours, like a password sign-in.
    */
   tdmpNeedsSecondFactor(user: User): boolean {
+    if (!this.tdmpConfig.requireSecondFactor) return false;
     return user.totpEnabled || this.mfaService.isRequiredFor(user);
   }
 
