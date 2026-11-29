@@ -27,5 +27,7 @@ process.env.TDMP_DEFAULT_ROLE = '';
 process.env.TDMP_SESSION_MAX_HOURS = '24';
 process.env.TDMP_RECHECK_MINUTES = '15';
 process.env.MFA_ENFORCE_PRIVILEGED = 'true';
+// Covers the optional 2FA-after-TDMP step (off by default in the app).
+process.env.TDMP_SECOND_FACTOR = 'true';
 process.env.COOKIE_SECURE = 'false';
 process.env.TDMP_API_KEY = '';

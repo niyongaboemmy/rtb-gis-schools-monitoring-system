@@ -1490,8 +1490,19 @@ describe('AuthService – TDMP sign-in', () => {
       ...over,
     } as never);
 
-  it('asks for our 2FA when TOTP is on or the role is privileged', async () => {
+  it('no OTP after TDMP sign-in by default, even for a privileged user with 2FA on', async () => {
     const { service, mfaService } = await makeService();
+    mfaService.isRequiredFor.mockReturnValue(true);
+    expect(service.tdmpNeedsSecondFactor(tdmpUser({ totpEnabled: true }))).toBe(
+      false,
+    );
+  });
+
+  it('with TDMP_SECOND_FACTOR=true, asks for our 2FA when TOTP is on or the role is privileged', async () => {
+    const { service, mfaService } = await makeService(
+      {},
+      { TDMP_SECOND_FACTOR: 'true' },
+    );
     expect(service.tdmpNeedsSecondFactor(tdmpUser())).toBe(false);
     expect(service.tdmpNeedsSecondFactor(tdmpUser({ totpEnabled: true }))).toBe(
       true,
@@ -1527,7 +1538,10 @@ describe('AuthService – TDMP sign-in', () => {
   it('continues a pending TDMP sign-in with the 2FA enrolment', async () => {
     const user = tdmpUser();
     const { service, mfaService, jwtService, sessionsService } =
-      await makeService({ findOne: jest.fn().mockResolvedValue(user) });
+      await makeService(
+        { findOne: jest.fn().mockResolvedValue(user) },
+        { TDMP_SECOND_FACTOR: 'true' },
+      );
     mfaService.isRequiredFor.mockReturnValue(true);
     jwtService.signAsync.mockResolvedValueOnce('enrol-token');
     await expect(

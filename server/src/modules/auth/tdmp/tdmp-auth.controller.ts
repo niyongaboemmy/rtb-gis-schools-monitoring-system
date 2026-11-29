@@ -271,7 +271,7 @@ export class TdmpAuthController {
         else notice = 'school_not_found';
       }
 
-      // Privileged roles still use our second factor (TDMP sends no `amr`).
+      // Our 2FA only when TDMP_SECOND_FACTOR=true (default: trust TDMP's sign-in).
       if (this.authService.tdmpNeedsSecondFactor(user)) {
         setPendingTdmp(res, this.config, {
           userId: user.id,
