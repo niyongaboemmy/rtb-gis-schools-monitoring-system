@@ -14,7 +14,26 @@ const CLOCK_SKEW_S = 120;
 
 /** TDMP's keys are cached this long, and re-read at most this often. */
 const JWKS_TTL_MS = 60 * 60 * 1000;
-const JWKS_MIN_REFETCH_MS = 60 * 1000;
+const JWKS_MIN_REFETCH_MS = 10 * 1000;
+/**
+ * TDMP adds signing keys often (hundreds published) and a token can be
+ * signed with a key its key set does not list yet. When the key id is still
+ * unknown after a re-read, wait and re-read a few times before refusing.
+ */
+const JWKS_UNKNOWN_KID_RETRIES = 3;
+const JWKS_RETRY_DELAY_MS = 1500;
+
+/** The `kid` of a JWT header, or undefined. Never throws. */
+export function jwtKeyId(token: string): string | undefined {
+  try {
+    const header = JSON.parse(
+      Buffer.from(token.split('.')[0], 'base64url').toString('utf8'),
+    ) as { kid?: unknown };
+    return typeof header.kid === 'string' ? header.kid : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export interface IdTokenClaims {
   iss?: string;
@@ -107,6 +126,8 @@ export function checkIdToken(
 @Injectable()
 export class TdmpOAuthClient {
   private jwks: { keys: TdmpJwk[]; at: number } | null = null;
+  /** Wait between key-set re-reads for an unknown key id (tests shorten it). */
+  retryDelayMs = JWKS_RETRY_DELAY_MS;
 
   /** TDMP's sign-in endpoints (TDMP_OAUTH_BASE_URL, e.g. tdmptest), no API key. */
   private readonly api: TdmpApiClient;
@@ -212,9 +233,27 @@ export class TdmpOAuthClient {
    * the key set once when the key id is unknown.
    */
   async verifyIdToken(idToken: string, nonce: string): Promise<IdTokenClaims> {
-    let ok = verifyRs256(idToken, await this.keys());
-    if (!ok && Date.now() - (this.jwks?.at ?? 0) > JWKS_MIN_REFETCH_MS)
-      ok = verifyRs256(idToken, await this.keys(true));
+    let keys = await this.keys();
+    let ok = verifyRs256(idToken, keys);
+    if (!ok && Date.now() - (this.jwks?.at ?? 0) > JWKS_MIN_REFETCH_MS) {
+      keys = await this.keys(true);
+      ok = verifyRs256(idToken, keys);
+    }
+    // Only for a key id TDMP has not published yet; a bad signature on a
+    // known key is refused at once.
+    const kid = jwtKeyId(idToken);
+    for (
+      let i = 0;
+      !ok &&
+      kid &&
+      i < JWKS_UNKNOWN_KID_RETRIES &&
+      !keys.some((k) => k.kid === kid);
+      i++
+    ) {
+      await new Promise((r) => setTimeout(r, this.retryDelayMs));
+      keys = await this.keys(true);
+      ok = verifyRs256(idToken, keys);
+    }
     if (!ok) throw new Error('ID token signature is not valid');
     return this.checkIdToken(idToken, nonce);
   }
