@@ -325,3 +325,80 @@ describe('signinUrl (TDMP_SIGNIN_ORIGIN workaround for tdmptest)', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 });
+
+describe('verifyIdToken: TDMP signing keys that appear late', () => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+  const jwk = (kid: string) => ({
+    ...(publicKey.export({ format: 'jwk' }) as Record<string, string>),
+    kid,
+    alg: 'RS256',
+    use: 'sig',
+  });
+  const sign = (kid: string) => {
+    const h = Buffer.from(JSON.stringify({ alg: 'RS256', kid })).toString(
+      'base64url',
+    );
+    const p = Buffer.from(
+      JSON.stringify({ ...good, exp: Math.floor(Date.now() / 1000) + 300 }),
+    ).toString('base64url');
+    const sig = crypto
+      .sign('RSA-SHA256', Buffer.from(`${h}.${p}`), privateKey)
+      .toString('base64url');
+    return `${h}.${p}.${sig}`;
+  };
+  const make = (sets: Array<Array<Record<string, string>>>) => {
+    const config = {
+      baseUrl: ISSUER,
+      oauthBaseUrl: ISSUER,
+      issuer: ISSUER,
+      clientId: 'rtb-gis',
+      timeoutMs: 1000,
+    };
+    const client = new TdmpOAuthClient(
+      config as never,
+      new TdmpApiClient(config as never),
+    );
+    client.retryDelayMs = 1;
+    let call = 0;
+    const request = jest.fn(() =>
+      Promise.resolve({ keys: sets[Math.min(call++, sets.length - 1)] }),
+    );
+    (client as unknown as { api: { request: jest.Mock } }).api.request =
+      request;
+    return { client, request };
+  };
+
+  it('waits for a new key id to be published, then accepts the token', async () => {
+    const { client, request } = make([
+      [jwk('old')],
+      [jwk('old')],
+      [jwk('old'), jwk('new')],
+    ]);
+    await expect(
+      client.verifyIdToken(sign('new'), 'n-1'),
+    ).resolves.toMatchObject({ sub: '7' });
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it('gives up after a few re-reads when the key never appears', async () => {
+    const { client, request } = make([[jwk('old')]]);
+    await expect(client.verifyIdToken(sign('missing'), 'n-1')).rejects.toThrow(
+      'ID token signature is not valid',
+    );
+    expect(request.mock.calls.length).toBeLessThanOrEqual(5);
+  });
+
+  it('refuses a bad signature on a known key at once (no waiting)', async () => {
+    const { client, request } = make([[jwk('k1')]]);
+    const forged = sign('k1').replace(
+      /\.[^.]+$/,
+      '.' + Buffer.from('x'.repeat(256)).toString('base64url'),
+    );
+    await expect(client.verifyIdToken(forged, 'n-1')).rejects.toThrow(
+      'ID token signature is not valid',
+    );
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+});
